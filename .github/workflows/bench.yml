@@ -1,0 +1,9 @@
+name: external-bench
+on: [push, workflow_dispatch]
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    container: python:3.13.17
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 --version && nproc && python3 bench.py
