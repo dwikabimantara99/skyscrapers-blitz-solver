@@ -1,5 +1,13 @@
 name: external-bench
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [bench-external]
+    paths:
+      - "main.py"
+      - "bench.py"
+      - "testdata/**"
+      - ".github/workflows/bench.yml"
+  workflow_dispatch:
 jobs:
   bench:
     runs-on: ubuntu-latest

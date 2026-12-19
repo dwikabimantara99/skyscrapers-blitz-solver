@@ -1,0 +1,62 @@
+name: bench-squad
+# Many variants vs wave15 (main.py) vs null in ONE job/runner: interleaved
+# rounds, trimmed mean, paired delta vs wave15. Loop, not matrix, because
+# runner-to-runner variance would swamp ~ms deltas. For >~60 variants use
+# workflow_dispatch with shards=4 and shard_list=[0,1,2,3] (each shard
+# re-measures wave15+null, so deltas stay paired within the shard).
+on:
+  push:
+    branches: [bench-external]
+    paths:
+      - "variants/**"
+      - "bench_squad.py"
+      - ".github/workflows/bench-squad.yml"
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "timed rounds (trimmed mean drops min/max)"
+        default: "7"
+      only:
+        description: "comma list of variant names/globs, empty = all variants/*.py"
+        default: ""
+      sets:
+        description: "comma list: dev,final64"
+        default: "dev,final64"
+      shards:
+        description: "number of matrix shards (keep in sync with shard_list)"
+        default: "1"
+      shard_list:
+        description: "JSON list of shard indices, e.g. [0] or [0,1,2,3]"
+        default: "[0]"
+concurrency:
+  group: bench-squad-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  bench-squad:
+    runs-on: ubuntu-latest
+    container: python:3.13.17
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(inputs.shard_list || '[0]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: squad bench
+        env:
+          ROUNDS: ${{ inputs.rounds || '7' }}
+          ONLY: ${{ inputs.only || '' }}
+          SETS: ${{ inputs.sets || 'dev,final64' }}
+          SHARDS: ${{ inputs.shards || '1' }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python3 --version && nproc
+          python3 bench_squad.py --rounds "$ROUNDS" --only "$ONLY" \
+            --sets "$SETS" --shard "$SHARD" --shards "$SHARDS" \
+            --out "bench-results-shard${SHARD}.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-results-shard-${{ matrix.shard }}
+          path: bench-results-shard${{ matrix.shard }}.json
+          if-no-files-found: ignore
