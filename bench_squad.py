@@ -12,8 +12,9 @@ Variant contract: drop a standalone solver at variants/<name>.py honouring
 MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR exactly like main.py. Do not edit
 main.py (frozen wave15 baseline, sha ef8d3d3e...).
 
-Per round, per set: entities run in rotated order (reversed on odd rounds)
-to cancel linear drift. Reported: trimmed mean (drop k=min/max each side,
+Timed rounds interleave per input file (entity order rotates per file,
+reversed on odd rounds) so slow runner drift hits all entities alike;
+absolute nets still vary run to run, only the paired delta is comparable. Reported: trimmed mean (drop k=min/max each side,
 k = max(1, rounds//5)) of net cpu (gross - same-round null) and of the
 paired delta vs wave15. Correctness (exact bytes, rc 0, empty stdout/stderr)
 is checked in a warmup pass; failing variants are reported FAIL and skipped
@@ -55,34 +56,44 @@ def prepare_set(path):
     return files
 
 
+def run_one(bot, f, check, timeout):
+    """One invocation on one input file; returns (cpu_ms, wall_ms, error|None)."""
+    if os.path.exists(f["out"]):
+        os.unlink(f["out"])
+    c0, t0 = cpu_children(), time.perf_counter()
+    try:
+        p = subprocess.run([sys.executable, "-P", "-s", bot], env=f["env"],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=timeout)
+        rc, out, err = p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        rc, out, err = "timeout", b"", b""
+    wall = (time.perf_counter() - t0) * 1000
+    cpu = (cpu_children() - c0) * 1000
+    error = None
+    if check:
+        got = open(f["out"], "rb").read() if os.path.exists(f["out"]) else b""
+        if got != f["expected"] or rc != 0 or out or err:
+            error = (f"{f['name']}: rc={rc} stdout={out[:120]!r} "
+                     f"stderr={err[:200]!r} out_match={got == f['expected']}")
+    return cpu, wall, error
+
+
 def run_set(bot, files, check, timeout):
     """One pass over a set; returns (cpu_ms, wall_ms, errors)."""
     tot_cpu = tot_wall = 0.0
     errors = []
     for f in files:
-        if os.path.exists(f["out"]):
-            os.unlink(f["out"])
-        c0, t0 = cpu_children(), time.perf_counter()
-        try:
-            p = subprocess.run([sys.executable, "-P", "-s", bot], env=f["env"],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, timeout=timeout)
-            rc, out, err = p.returncode, p.stdout, p.stderr
-        except subprocess.TimeoutExpired:
-            rc, out, err = "timeout", b"", b""
-        tot_wall += time.perf_counter() - t0
-        tot_cpu += cpu_children() - c0
-        if check:
-            got = open(f["out"], "rb").read() if os.path.exists(f["out"]) else b""
-            if got != f["expected"] or rc != 0 or out or err:
-                errors.append(f"{f['name']}: rc={rc} stdout={out[:120]!r} "
-                              f"stderr={err[:200]!r} out_match={got == f['expected']}")
-    return tot_cpu * 1000, tot_wall * 1000, errors
+        c, w, e = run_one(bot, f, check, timeout)
+        tot_cpu += c; tot_wall += w
+        if e:
+            errors.append(e)
+    return tot_cpu, tot_wall, errors
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rounds", type=int, default=7)
+    ap.add_argument("--rounds", type=int, default=11)
     ap.add_argument("--sets", default="dev,final64")
     ap.add_argument("--only", default="", help="comma list of variant names/globs")
     ap.add_argument("--shard", type=int, default=0)
@@ -147,14 +158,23 @@ def main():
     gross = {e[0]: {s: [] for s in set_names} for e in active}       # cpu ms
     gross_wall = {e[0]: {s: [] for s in set_names} for e in active}
     for r in range(a.rounds):
-        order = active[r % len(active):] + active[:r % len(active)]
-        if r % 2:
-            order = order[::-1]
+        # Interleave per input file (entity order rotates per file, reversed
+        # on odd rounds) so every entity's files are spread across the whole
+        # round and slow runner drift hits all entities alike.
+        acc = {e[0]: {s: [0.0, 0.0] for s in set_names} for e in active}
         for s in set_names:
-            for name, bot, _ in order:
-                c, w, _ = run_set(bot, data[s], check=False, timeout=a.timeout)
-                gross[name][s].append(round(c, 3))
-                gross_wall[name][s].append(round(w, 3))
+            for fi, f in enumerate(data[s]):
+                k = (r + fi) % len(active)
+                order = active[k:] + active[:k]
+                if r % 2:
+                    order = order[::-1]
+                for name, bot, _ in order:
+                    c, w, _ = run_one(bot, f, check=False, timeout=a.timeout)
+                    acc[name][s][0] += c; acc[name][s][1] += w
+        for name, _, _ in active:
+            for s in set_names:
+                gross[name][s].append(round(acc[name][s][0], 3))
+                gross_wall[name][s].append(round(acc[name][s][1], 3))
         print(f"round {r + 1}/{a.rounds} done", flush=True)
 
     rows = []

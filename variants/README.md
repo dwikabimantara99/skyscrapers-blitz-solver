@@ -9,7 +9,7 @@ baseline every run is paired against.
 ## Run
 
 - Push to `bench-external` touching `variants/**` → workflow
-  `.github/workflows/bench-squad.yml` runs automatically (rounds=7,
+  `.github/workflows/bench-squad.yml` runs automatically (rounds=11,
   dev+final64, all variants).
 - Or dispatch manually, optionally filtered:
   `gh workflow run bench-squad.yml --ref bench-external -f rounds=9 -f only='wave16-*'`
@@ -21,7 +21,7 @@ baseline every run is paired against.
 
 ## Cost / hygiene
 
-Each variant adds ~1 s to a rounds=7 run (13 files x 8 rounds incl. warmup);
+Each variant adds ~1.5 s to a rounds=11 run (13 files x 12 passes incl. warmup);
 the fixed container/checkout overhead is ~20 s. Delete stale variants so the
 squad run stays fast. For >~60 variants dispatch with
 `-f shards=4 -f shard_list='[0,1,2,3]'`.

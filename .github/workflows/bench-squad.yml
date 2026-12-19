@@ -15,7 +15,7 @@ on:
     inputs:
       rounds:
         description: "timed rounds (trimmed mean drops min/max)"
-        default: "7"
+        default: "11"
       only:
         description: "comma list of variant names/globs, empty = all variants/*.py"
         default: ""
@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: squad bench
         env:
-          ROUNDS: ${{ inputs.rounds || '7' }}
+          ROUNDS: ${{ inputs.rounds || '11' }}
           ONLY: ${{ inputs.only || '' }}
           SETS: ${{ inputs.sets || 'dev,final64' }}
           SHARDS: ${{ inputs.shards || '1' }}
